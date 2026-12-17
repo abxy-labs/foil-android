@@ -15,17 +15,33 @@ and internal build artifacts are retained privately.
 | `com.usefoil:foil-android` | Yes | Core Foil Android SDK. |
 | `com.usefoil:foil-android-gms` | No | Optional Google ecosystem helpers for apps that already ship Google Play Services. |
 
-## What's New in 1.2.2
+## What's new in 1.5.0
 
-- Expanded native signal coverage for device, app, runtime, network, and
-  integrity posture.
-- Improved native behavioral collection for form, action, lifecycle, motion,
-  scroll, WebView, and touch evidence while keeping raw user-entered values out
-  of the payload.
-- Better parity with the iOS and web SDKs so native and hybrid sessions can be
-  interpreted consistently by Foil's server-side scoring pipeline.
-- Additional integration diagnostics and companion-app polish for local and
-  production validation.
+1.3.0 and 1.4.0 were not published. If you are upgrading from 1.2.2, this
+release includes their changes.
+
+- The first `getSession()` returns sooner. Snapshot collection overlaps the
+  session handshake, and the first snapshot batch can return the session
+  token, so no separate results request is needed.
+- `FoilClient.sessionId` returns the live session ID without waiting. Send
+  it to your backend and evaluate the session with
+  `POST /v1/sessions/:sessionId/evaluate`.
+- New `FoilConfiguration` options `clientSessionId` and `clientUserId` record
+  your own session and user IDs on the Foil session. Your backend passes the
+  same values to `/evaluate`, and Foil rejects a session ID copied from
+  another app session. See
+  [Bind the session to your flow](#bind-the-session-to-your-flow).
+- With `enableBehavioralSignals` off, the first snapshot is sent shortly
+  after `configure` while the app is in the foreground.
+- New `FoilConfiguration` options `enableLocationSignals`,
+  `enableLoopbackProbes` and `enableMotionSignals`, all on by default.
+- The SDK no longer adds the AndroidX Biometric dependency or the
+  `USE_BIOMETRIC`, `USE_FINGERPRINT` and Play Install Referrer bind
+  permissions to your app. Biometry status is read only when your app declares
+  `USE_BIOMETRIC`, and referrer fields only when your app ships the Play
+  Install Referrer library.
+- `libfoil_native.so` is aligned to 16 KB pages, as Google Play requires for
+  apps that target Android 15 and later.
 
 ## Requirements
 
@@ -55,7 +71,7 @@ Add the SDK dependency:
 ```kotlin
 // app/build.gradle.kts
 dependencies {
-    implementation("com.usefoil:foil-android:1.2.2")
+    implementation("com.usefoil:foil-android:1.5.0")
 }
 ```
 
@@ -64,7 +80,7 @@ continuity helpers, add:
 
 ```kotlin
 dependencies {
-    implementation("com.usefoil:foil-android-gms:1.2.2")
+    implementation("com.usefoil:foil-android-gms:1.5.0")
 }
 ```
 
@@ -125,11 +141,11 @@ the app itself.
 val config = FoilConfiguration(
     publishableKey = "pk_live_your_publishable_key",
     enableBehavioralSignals = true,
-    enableHiddenWebView = true,
     enableCloudIdentifier = false,
     enableAutoAttachTouches = false,
     lockAgainstExternalDebuggers = false,
     apiEndpoint = "https://api.usefoil.com",
+    initialPath = "/checkout",
 )
 
 FoilClient.configure(context, config)
@@ -139,11 +155,13 @@ FoilClient.configure(context, config)
 | --- | --- | --- |
 | `publishableKey` | Required | Your client-side Foil key. Must start with `pk_live_` or `pk_test_`. Secret keys are rejected. |
 | `enableBehavioralSignals` | `true` | Captures native lifecycle, navigation, viewport, scroll, form, clipboard, selection, motion, and touch behavior. |
-| `enableHiddenWebView` | `true` | Enables native-to-web handoff for Foil-protected `WebView` content. |
 | `enableCloudIdentifier` | `false` | Enables an optional cloud continuity hint when the optional GMS helper is present and available. |
 | `enableAutoAttachTouches` | `false` | Automatically attaches touch dynamics to resumed activities. Leave off if you attach touches manually. |
 | `lockAgainstExternalDebuggers` | `false` | Optional production hardening that can block debugger/profiler attachment while the app is running. Test carefully before enabling. |
 | `apiEndpoint` | Production API | Override only for development or private deployments. |
+| `initialPath` | `null` | Optional route attached to the first session document. Do not include query strings or sensitive values. |
+| `clientSessionId` | `null` | Your own ID for the app session or flow, such as a checkout ID. Foil records it on the session so your backend can prove the session ID came from this app session. See [Bind the session to your flow](#bind-the-session-to-your-flow). |
+| `clientUserId` | `null` | Your own ID for the signed-in user. Foil records it on the session so your backend can prove the session ID came from this user's app session. |
 
 Runtime integrity and anti-tamper collection is always enabled. It is part of
 the baseline SDK behavior rather than an app-side integration option.
@@ -193,6 +211,34 @@ Recommended policy:
 - Decide explicitly whether each flow should fail open or fail closed if
   Foil is unavailable.
 
+### Bind the session to your flow
+
+A session ID copied from one app session could be sent with a request from
+another. To rule that out, pass your own identifiers when you configure Foil:
+
+```kotlin
+FoilClient.configure(
+    context,
+    FoilConfiguration(
+        publishableKey = "pk_live_your_publishable_key",
+        clientSessionId = checkoutId,
+        clientUserId = userId,
+    ),
+)
+```
+
+Foil records both values on the session. When your backend calls
+`POST /v1/sessions/:sessionId/evaluate`, it passes the same values as
+`client_session_id` and `client_user_id`, and Foil rejects the call if the
+session started with other values. Send `require_client_claim: true` to also
+reject a session that started without them. Pass either value or both.
+
+To bind a new flow, such as a new checkout, call `configure` again with the
+new value. Foil trims leading and trailing whitespace. A value that is empty
+after trimming or longer than 256 characters makes `configure` throw
+`FoilError.InvalidClientIdentifier` (`config.invalid_client_identifier`),
+whose message names the field.
+
 ## Behavioral Capture
 
 When `enableBehavioralSignals` is enabled, Foil starts native behavioral
@@ -213,23 +259,6 @@ override fun onResume() {
 
 The observer wraps an existing `View.OnTouchListener` when present, so your
 existing gestures and scroll handlers continue to work.
-
-## WebView Correlation
-
-If your app embeds Foil-protected web content, attach your `WebView` so
-the browser SDK can reuse the native session:
-
-```kotlin
-import android.webkit.WebView
-import com.usefoil.foil.FoilClient
-
-val webView = WebView(context)
-FoilClient.attach(webView)
-webView.loadUrl("https://app.example.com/signup")
-```
-
-This is useful for hybrid apps where native and web surfaces participate in
-the same user flow.
 
 ## Optional GMS Helpers
 
@@ -270,7 +299,6 @@ session evidence for server-side verification.
 | `FoilClient.pauseCollection()` | Temporarily pauses active collection without destroying SDK state. |
 | `FoilClient.resumeCollection()` | Resumes active collection after a pause. |
 | `FoilClient.observeTouches(view, contextId)` | Manually attaches touch dynamics to a view. |
-| `FoilClient.attach(webView)` | Connects a `WebView` to the native Foil session. |
 | `FoilClient.resetLocalState()` | Clears local SDK session state for development and test flows. |
 | `FoilClient.destroy()` | Stops collection and releases resources. Mostly useful in tests. |
 
@@ -279,25 +307,21 @@ session evidence for server-side verification.
 Foil throws `FoilError` subclasses for SDK-defined failures. The
 errors carry stable codes and retryability semantics.
 
-Recommended fallback:
+Handle failures explicitly and keep the product policy in your backend:
 
 ```kotlin
-suspend fun foilHandoffOrNull(): SessionHandoff? {
-    return try {
-        FoilClient.getSession()
+suspend fun foilHandoff(): SessionHandoff {
+    try {
+        return FoilClient.getSession()
     } catch (error: FoilError) {
-        if (error.retryable) {
-            runCatching { FoilClient.getSession() }.getOrNull()
-        } else {
-            null
-        }
+        telemetry.record(error.code, error.requestId, error.retryable)
+        throw error
     }
 }
 ```
 
-If Foil fails, choose a product-appropriate policy. Many apps log the
-error and continue without a handoff; high-risk flows may choose to challenge
-or fail closed.
+Do not silently substitute an unverified action for a missing handoff. Choose
+and enforce the product policy on the backend.
 
 ## Security and Distribution
 
@@ -313,8 +337,8 @@ native symbols, and debug artifacts are retained by Foil.
 Foil follows semantic versioning for public mobile SDK packages.
 
 ```kotlin
-implementation("com.usefoil:foil-android:1.2.2")
-implementation("com.usefoil:foil-android-gms:1.2.2")
+implementation("com.usefoil:foil-android:1.5.0")
+implementation("com.usefoil:foil-android-gms:1.5.0")
 ```
 
 Pin exact versions in production builds and upgrade intentionally.
