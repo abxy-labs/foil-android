@@ -21,7 +21,7 @@ jobs:
           from pathlib import Path
 
           readme = Path("README.md").read_text()
-          version = re.search(r"^## What's New in (\S+)", readme, re.MULTILINE)
+          version = re.search(r"^## What's [Nn]ew in (\S+)", readme, re.MULTILINE)
           if not version or not re.fullmatch(r"\d+\.\d+\.\d+(?:-[\w.-]+)?", version[1]):
               raise SystemExit("Missing Android release version")
           for artifact in ("foil-android", "foil-android-gms"):
