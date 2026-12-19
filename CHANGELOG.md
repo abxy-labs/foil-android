@@ -1,5 +1,31 @@
 # Changelog
 
+## 1.6.0
+
+### New
+
+- New `FoilClient.Instance`. Each instance has its own configuration,
+  session and capture limit, so separate parts of your app can use Foil
+  without replacing each other's configuration. `FoilClient.shared` is the
+  default instance, and the existing `FoilClient` methods use it, so your
+  current code works unchanged. Each instance stores its own session and
+  queued batches, even when two use the same publishable key, and
+  `resetLocalState` clears only that instance's.
+- New `limitCapture(view)` on `FoilClient` and `FoilClient.Instance`. Once
+  you call it, behavioral capture records only touches, form input and
+  keyboard activity inside that view, and only while some of the view is on
+  screen. A view scrolled out of sight or hidden pauses capture. Pass `null` to record app-wide again. Device signals
+  are unaffected. The client holds the view weakly and keeps the limit when
+  you call `configure` again.
+
+### Changed
+
+- `getSession()` and `waitForFingerprint()` now throw
+  `FoilError.NotConfigured` (`client.not_configured`) as soon as you call
+  `configure`, `destroy` or `resetLocalState` on the same client while they
+  wait. They never return a session from the new configuration. Call them
+  again after configuring.
+
 ## 1.5.0
 
 The first release since 1.2.2. Versions 1.3.0 and 1.4.0 were not published,

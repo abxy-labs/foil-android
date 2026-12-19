@@ -15,33 +15,18 @@ and internal build artifacts are retained privately.
 | `com.usefoil:foil-android` | Yes | Core Foil Android SDK. |
 | `com.usefoil:foil-android-gms` | No | Optional Google ecosystem helpers for apps that already ship Google Play Services. |
 
-## What's new in 1.5.0
+## What's new in 1.6.0
 
-1.3.0 and 1.4.0 were not published. If you are upgrading from 1.2.2, this
-release includes their changes.
-
-- The first `getSession()` returns sooner. Snapshot collection overlaps the
-  session handshake, and the first snapshot batch can return the session
-  token, so no separate results request is needed.
-- `FoilClient.sessionId` returns the live session ID without waiting. Send
-  it to your backend and evaluate the session with
-  `POST /v1/sessions/:sessionId/evaluate`.
-- New `FoilConfiguration` options `clientSessionId` and `clientUserId` record
-  your own session and user IDs on the Foil session. Your backend passes the
-  same values to `/evaluate`, and Foil rejects a session ID copied from
-  another app session. See
-  [Bind the session to your flow](#bind-the-session-to-your-flow).
-- With `enableBehavioralSignals` off, the first snapshot is sent shortly
-  after `configure` while the app is in the foreground.
-- New `FoilConfiguration` options `enableLocationSignals`,
-  `enableLoopbackProbes` and `enableMotionSignals`, all on by default.
-- The SDK no longer adds the AndroidX Biometric dependency or the
-  `USE_BIOMETRIC`, `USE_FINGERPRINT` and Play Install Referrer bind
-  permissions to your app. Biometry status is read only when your app declares
-  `USE_BIOMETRIC`, and referrer fields only when your app ships the Play
-  Install Referrer library.
-- `libfoil_native.so` is aligned to 16 KB pages, as Google Play requires for
-  apps that target Android 15 and later.
+- New `FoilClient.Instance`. Each instance has its own configuration,
+  session and capture limit, so separate parts of your app can use Foil
+  without replacing each other's configuration. `FoilClient.shared` is the
+  default instance, and the existing `FoilClient` methods use it.
+- New `limitCapture(view)` records behavioral signals only inside one view
+  while it is on screen. See [Limit capture to a view](#limit-capture-to-a-view).
+- `getSession()` and `waitForFingerprint()` throw `FoilError.NotConfigured`
+  as soon as you call `configure`, `destroy` or `resetLocalState` on the same
+  client while they wait. They never return a session from the new
+  configuration.
 
 ## Requirements
 
@@ -71,7 +56,7 @@ Add the SDK dependency:
 ```kotlin
 // app/build.gradle.kts
 dependencies {
-    implementation("com.usefoil:foil-android:1.5.0")
+    implementation("com.usefoil:foil-android:1.6.0")
 }
 ```
 
@@ -80,7 +65,7 @@ continuity helpers, add:
 
 ```kotlin
 dependencies {
-    implementation("com.usefoil:foil-android-gms:1.5.0")
+    implementation("com.usefoil:foil-android-gms:1.6.0")
 }
 ```
 
@@ -260,6 +245,36 @@ override fun onResume() {
 The observer wraps an existing `View.OnTouchListener` when present, so your
 existing gestures and scroll handlers continue to work.
 
+### Limit capture to a view
+
+To record behavioral signals for one part of your app, pass its root view to
+`limitCapture`. Foil then records touches, form input and keyboard activity
+only inside that view, and only while the view is attached and visible.
+Device signals are unaffected. Pass `null` to record app-wide again.
+
+```kotlin
+FoilClient.limitCapture(checkoutRoot)
+```
+
+The client holds the view weakly and keeps the limit when you call
+`configure` again.
+
+### Separate clients
+
+`FoilClient` methods use the default client, `FoilClient.shared`. To keep a
+part of your app on its own configuration and session, create a
+`FoilClient.Instance` and keep a reference to it:
+
+```kotlin
+val checkoutFoil = FoilClient.Instance()
+checkoutFoil.configure(applicationContext, FoilConfiguration(publishableKey = "pk_live_..."))
+checkoutFoil.limitCapture(checkoutRoot)
+val handoff = checkoutFoil.getSession()
+```
+
+Configuring one client does not affect another. Clients in one app share
+device-level state such as the install identifier.
+
 ## Optional GMS Helpers
 
 The `foil-android-gms` artifact is optional. Add it only if your app
@@ -301,6 +316,9 @@ session evidence for server-side verification.
 | `FoilClient.observeTouches(view, contextId)` | Manually attaches touch dynamics to a view. |
 | `FoilClient.resetLocalState()` | Clears local SDK session state for development and test flows. |
 | `FoilClient.destroy()` | Stops collection and releases resources. Mostly useful in tests. |
+| `FoilClient.limitCapture(view)` | Records behavioral signals only inside `view` while it is on screen. Pass `null` to record app-wide. |
+| `FoilClient.Instance()` | Creates a client with its own configuration and session. It has the same methods as `FoilClient`. |
+| `FoilClient.shared` | The default client that the `FoilClient` methods use. |
 
 ## Error Handling
 
@@ -337,8 +355,8 @@ native symbols, and debug artifacts are retained by Foil.
 Foil follows semantic versioning for public mobile SDK packages.
 
 ```kotlin
-implementation("com.usefoil:foil-android:1.5.0")
-implementation("com.usefoil:foil-android-gms:1.5.0")
+implementation("com.usefoil:foil-android:1.6.0")
+implementation("com.usefoil:foil-android-gms:1.6.0")
 ```
 
 Pin exact versions in production builds and upgrade intentionally.
